@@ -2,6 +2,13 @@
 
 Centro multimedia automatizado en Kubernetes gestionado mediante **GitOps** con **Argo CD** y **Kustomize**, desplegado en **Rancher Desktop**.
 
+## Documentación del proyecto
+
+1. **[Documentación Funcional](docs/01-guia-funcional.md)** — Qué hace cada componente y cómo se relacionan entre sí (con diagramas de flujo).
+2. **[Arquitectura Técnica](docs/02-arquitectura-tecnica.md)** — Diseño en Kubernetes, GitOps, almacenamiento/*hardlinks*, red Traefik, seguridad e inventario.
+3. **[Memoria Técnica](docs/03-memoria-tecnica.md)** — Decisiones adoptadas, incidencias resueltas durante la implantación, estado verificado, operación y hoja de ruta.
+4. **[Guía de Arranque y Parada](docs/04-guia-arranque-y-parada.md)** — Procedimiento paso a paso y uso de `scripts/start.sh` y `scripts/stop.sh`.
+
 ## Arquitectura y servicios
 
 Todos los servicios se despliegan en el namespace `media` con estrategia `Recreate` (protección de bases de datos SQLite), usuario `UID=1000` / `GID=1000` (`jesus`), zona horaria `Europe/Madrid` y comunicación interna por DNS de Kubernetes:
@@ -31,6 +38,14 @@ multimedia/
 ├── README.md
 ├── .gitignore
 ├── argocd-app.yaml
+├── docs/
+│   ├── 01-guia-funcional.md
+│   ├── 02-arquitectura-tecnica.md
+│   ├── 03-memoria-tecnica.md
+│   └── 04-guia-arranque-y-parada.md
+├── scripts/
+│   ├── start.sh                     # Arranque completo (Rancher Desktop + pods + forwards + checks)
+│   └── stop.sh                      # Parada limpia (forwards + Rancher Desktop)
 └── k8s/
     ├── kustomization.yaml
     ├── namespace.yaml
@@ -67,29 +82,48 @@ git add .
 git commit -m "feat: add full *arr media stack, seerr, qbittorrent and traefik ingress"
 git push origin main
 
-# Verificar pods e ingress en el clúster
-kubectl -n media get pods,svc,ingress -w
+# Verificar servicios, ingress y pods en el clúster
+kubectl -n media get svc,ingress
+kubectl -n media get pods -w
 ```
 
 *(Si aún no estaba registrada la aplicación en Argo CD: `kubectl apply -f argocd-app.yaml`).*
 
 ## 3. Acceso local y desde la red local (Google TV / móvil)
 
-### Desde `cerebro` (sin port-forward)
-Rancher Desktop enlaza Traefik en `127.0.0.1:80`, por lo que todas las interfaces web abren directamente en el navegador con `http://<app>.127.0.0.1.nip.io` (por ejemplo, `http://seerr.127.0.0.1.nip.io`).
+### Desde `cerebro` (sin port-forward, puerto 80 nativo)
+En Linux, `net.ipv4.ip_unprivileged_port_start` viene a `1024` por defecto, por lo que Rancher Desktop (sin `root`) no enlaza el puerto `80` hasta habilitarlo una vez:
 
-### Desde Google TV / dispositivos en `192.168.1.0/24`
-- **Opción A — Exponer solo Jellyfin para Google TV** (`http://192.168.1.40:8096`):
+```bash
+echo "net.ipv4.ip_unprivileged_port_start=80" | sudo tee /etc/sysctl.d/99-rancher-desktop-ports.conf
+sudo sysctl --system
+```
+
+Tras reiniciar Rancher Desktop, todas las interfaces web abren directamente con `http://<app>.127.0.0.1.nip.io`.
+
+### Arranque automático en `cerebro` (servicios `systemd` de usuario)
+Para no tener que lanzar `kubectl port-forward` manualmente cada vez que se enciende `cerebro`, existen dos servicios en `~/.config/systemd/user/` con `Restart=always`:
+- `media-traefik-forward.service` → expone Traefik en `0.0.0.0:8088` (todas las apps en `*.127.0.0.1.nip.io:8088` y `*.192.168.1.40.nip.io:8088`).
+- `media-jellyfin-forward.service` → expone Jellyfin en `0.0.0.0:8096` (acceso directo para la Google TV en `http://192.168.1.40:8096`).
+
+```bash
+# Consultar estado o reiniciar ambos servicios
+systemctl --user status media-traefik-forward media-jellyfin-forward
+systemctl --user restart media-traefik-forward media-jellyfin-forward
+```
+
+### Desde `cerebro` y la red local (`192.168.1.0/24`) manualmente
+- **Opción A — Exponer Traefik entero en el puerto `8088`** (da acceso a las 7 apps en `http://<app>.127.0.0.1.nip.io:8088` y `http://<app>.192.168.1.40.nip.io:8088` con un solo comando):
+  ```bash
+  kubectl -n kube-system port-forward svc/traefik 8088:80 --address 0.0.0.0
+  ```
+- **Opción B — Exponer solo Jellyfin en su puerto habitual para Google TV** (`http://192.168.1.40:8096`):
   ```bash
   kubectl -n media port-forward svc/jellyfin 8096:8096 --address 0.0.0.0
   ```
-- **Opción B — Exponer también Seerr para pedir películas/series desde el móvil** (`http://192.168.1.40:5055`):
+- **Opción C — Exponer también Seerr para pedir películas/series desde el móvil** (`http://192.168.1.40:5055`):
   ```bash
   kubectl -n media port-forward svc/seerr 5055:5055 --address 0.0.0.0
-  ```
-- **Opción C — Exponer Traefik entero en LAN** (permite usar `http://jellyfin.192.168.1.40.nip.io:8080`, `http://seerr.192.168.1.40.nip.io:8080`, etc. con un solo comando):
-  ```bash
-  kubectl -n kube-system port-forward svc/traefik 8080:80 --address 0.0.0.0
   ```
 
 ## 4. Guía de integración inicial (orden recomendado)
