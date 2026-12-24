@@ -1,0 +1,7 @@
+.env
+*.secret.yaml
+*-secret.yaml
+config/
+downloads/
+library/
+.DS_Store
