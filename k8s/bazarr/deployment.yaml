@@ -1,0 +1,51 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bazarr
+  namespace: media
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: bazarr
+  template:
+    metadata:
+      labels:
+        app: bazarr
+    spec:
+      containers:
+        - name: bazarr
+          image: lscr.io/linuxserver/bazarr:latest
+          envFrom:
+            - configMapRef:
+                name: media-common-env
+          ports:
+            - containerPort: 6767
+              name: http
+          readinessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 30
+            periodSeconds: 30
+            failureThreshold: 5
+          volumeMounts:
+            - name: config
+              mountPath: /config
+            - name: library
+              mountPath: /data/library
+      volumes:
+        - name: config
+          hostPath:
+            path: /home/jesus/media/config/bazarr
+            type: DirectoryOrCreate
+        - name: library
+          hostPath:
+            path: /home/jesus/media/library
+            type: DirectoryOrCreate
