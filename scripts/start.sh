@@ -8,6 +8,7 @@ RDCTL="${HOME}/.rd/bin/rdctl"
 KUBECTL="${HOME}/.rd/bin/kubectl"
 MEDIA_ROOT="${HOME}/media"
 SERVICES=("media-traefik-forward.service" "media-jellyfin-forward.service")
+COLD_BOOT=false
 
 log()  { printf "\n\033[1;34m==>\033[0m %s\n" "$*"; }
 ok()   { printf "\033[1;32m  [OK]\033[0m %s\n" "$*"; }
@@ -25,14 +26,18 @@ log "2/5 Comprobando estado de Rancher Desktop"
 if "${RDCTL}" api /v1/backend_state 2>/dev/null | grep -q '"vmState":"STARTED"'; then
   ok "Rancher Desktop ya estaba arrancado"
 else
-  echo "  Iniciando Rancher Desktop..."
-  "${RDCTL}" start --no-modal-dialogs
-  for i in $(seq 1 80); do
-    if "${RDCTL}" api /v1/backend_state 2>/dev/null | grep -q '"vmState":"STARTED"'; then
+  COLD_BOOT=true
+  echo "  Iniciando Rancher Desktop (en frío tarda ~2-3 minutos)..."
+  "${RDCTL}" start --no-modal-dialogs >/dev/null 2>&1 &
+  for i in $(seq 1 90); do
+    state="$("${RDCTL}" api /v1/backend_state 2>/dev/null || true)"
+    if echo "${state}" | grep -q '"vmState":"STARTED"'; then
       break
     fi
+    printf "\r  Esperando VM de Rancher Desktop... (%ds)" "$((i * 3))"
     sleep 3
   done
+  printf "\n"
   if ! "${RDCTL}" api /v1/backend_state 2>/dev/null | grep -q '"vmState":"STARTED"'; then
     err "Rancher Desktop no alcanzó el estado STARTED a tiempo."
     exit 1
@@ -45,16 +50,38 @@ for i in $(seq 1 60); do
   if "${KUBECTL}" get node lima-rancher-desktop -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null | grep -qx 'True'; then
     break
   fi
+  printf "\r  Esperando nodo Kubernetes Ready... (%ds)" "$((i * 3))"
   sleep 3
 done
+printf "\n"
 "${KUBECTL}" get node lima-rancher-desktop >/dev/null
 ok "Nodo Kubernetes Ready"
 
-"${KUBECTL}" -n kube-system wait --for=condition=Ready pod -l app.kubernetes.io/name=traefik --timeout=180s >/dev/null
-ok "Traefik Ready"
+# Tras un arranque en frío, dar unos segundos a kubelet para actualizar estados previos
+if "${COLD_BOOT}"; then
+  echo "  Esperando a que kubelet reinicie los contenedores tras el arranque en frío..."
+  sleep 15
+fi
 
-"${KUBECTL}" -n media wait --for=condition=Ready pod --all --timeout=240s >/dev/null
-ok "Todos los pods del namespace 'media' están Ready"
+# Esperar Traefik y todos los pods de 'media' con contador de progreso real
+for i in $(seq 1 90); do
+  traefik_ok="$("${KUBECTL}" -n kube-system get pod -l app.kubernetes.io/name=traefik -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)"
+  total="$("${KUBECTL}" -n media get pods --no-headers 2>/dev/null | wc -l || echo 0)"
+  ready="$("${KUBECTL}" -n media get pods --no-headers 2>/dev/null | awk '$2=="1/1" && $3=="Running" {c++} END {print c+0}')"
+  printf "\r  Traefik: %-5s | Pods 'media' listos: %d/%d (%ds)" "${traefik_ok:-...}" "${ready}" "${total}" "$((i * 4))"
+  if [[ "${traefik_ok}" == "True" && "${total}" -gt 0 && "${ready}" -eq "${total}" ]]; then
+    break
+  fi
+  sleep 4
+done
+printf "\n"
+
+if [[ "${ready:-0}" -lt "${total:-1}" || "${total:-0}" -eq 0 ]]; then
+  err "No todos los pods de 'media' llegaron a Running a tiempo:"
+  "${KUBECTL}" -n media get pods
+  exit 1
+fi
+ok "Traefik y los ${ready}/${total} pods de 'media' están 1/1 Running"
 
 log "4/5 Arrancando / refrescando servicios systemd de port-forward"
 for svc in "${SERVICES[@]}"; do
@@ -66,8 +93,7 @@ for svc in "${SERVICES[@]}"; do
   fi
 done
 
-# Pequeña espera para que los listeners TCP abran los puertos
-sleep 2
+sleep 3
 
 log "5/5 Verificando acceso HTTP a los servicios"
 check_url() {

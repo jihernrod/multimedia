@@ -81,6 +81,18 @@ A lo largo de la puesta en marcha se detectaron y resolvieron **6 incidencias t�
   - Alta de aplicaciones Radarr (`http://radarr:7878`) y Sonarr (`http://sonarr:8989`) en Prowlarr (`fullSync`).
   - Configuración y verificación de conexión de Bazarr con Radarr y Sonarr.
 
+### Incidencia 7 — Saturación de CPU en Rancher Desktop y desconexión de `port-forward`
+- **Síntoma:** La VM de Rancher Desktop alcanzaba `99%` de CPU (`2` vCPUs) y `77%` de RAM (`6 GiB`), y `kubectl port-forward` manual se congelaba tras ~90 minutos.
+- **Resolución:**
+  - Ampliación de la VM vía `rdctl set --virtual-machine.number-cpus=4 --virtual-machine.memory-in-gb=12` (bajando el uso de RAM al ~`36–43%`).
+  - Límite de ancho de banda y conexiones en qBittorrent (`18000 KiB/s` bajada, `10000 KiB/s` subida, `uTPRateLimited=true`, máx. `150` conexiones) para no saturar ni la red doméstica ni `reverse-sshfs`.
+  - Creación de dos servicios `systemd` de usuario (`media-traefik-forward.service` en `0.0.0.0:8088` y `media-jellyfin-forward.service` en `0.0.0.0:8096`) con `Restart=always`, además de los scripts operativos `scripts/start.sh` y `scripts/stop.sh`.
+
+### Incidencia 8 — Refresco automático en Jellyfin `12.4` rechazado con `401`
+- **Síntoma:** Películas y series importadas correctamente con *hardlinks* por Radarr y Sonarr no aparecían en Jellyfin hasta lanzar un escaneo manual.
+- **Causa raíz:** Jellyfin `12.4` eliminó la autenticación heredada mediante cabecera `X-Emby-Token` (y parámetro `?api_key=`) que aún emplea el conector *Emby / Jellyfin* de Radarr/Sonarr, exigiendo `Authorization: MediaBrowser Token="..."`; además, los eventos `inotify` no cruzan `reverse-sshfs`.
+- **Resolución:** Sustitución del conector heredado por un *Custom Script* (`Jellyfin 12 Refresh` → `/config/refresh-jellyfin.sh`, permisos `700`, fuera de Git) en Radarr y Sonarr que invoca `POST http://jellyfin:8096/Library/Refresh` con la cabecera `Authorization: MediaBrowser Token="..."`. Probado y verificado (`HTTP 204`).
+
 ---
 
 ## 4. Estado final verificado del sistema
