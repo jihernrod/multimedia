@@ -7,7 +7,7 @@ export KUBECONFIG="${KUBECONFIG:-${HOME}/.kube/config}"
 RDCTL="${HOME}/.rd/bin/rdctl"
 KUBECTL="${HOME}/.rd/bin/kubectl"
 MEDIA_ROOT="${HOME}/media"
-SERVICES=("media-traefik-forward.service" "media-jellyfin-forward.service")
+SERVICES=("media-traefik-forward.service")
 COLD_BOOT=false
 
 log()  { printf "\n\033[1;34m==>\033[0m %s\n" "$*"; }

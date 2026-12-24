@@ -3,7 +3,7 @@ set -euo pipefail
 
 export PATH="${HOME}/.rd/bin:${PATH}"
 RDCTL="${HOME}/.rd/bin/rdctl"
-SERVICES=("media-traefik-forward.service" "media-jellyfin-forward.service")
+SERVICES=("media-traefik-forward.service")
 ONLY_FORWARDS=false
 
 if [[ "${1:-}" == "--only-forwards" ]]; then
